@@ -2,4 +2,3 @@ node_modules/
 coverage/
 *.tgz
 .DS_Store
-examples/classical-probe-server/.www/

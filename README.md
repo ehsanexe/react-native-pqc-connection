@@ -94,7 +94,7 @@ No setup code. Network.framework negotiates `X25519MLKEM768` when the OS support
 
 ## Minimum OS (measured)
 
-Measured with the sample app on 2026-12-21 against Cloudflare's trace endpoint and a local classical-only server:
+Measured with the sample app on 2026-12-21 against public hosts (Cloudflare's trace endpoint and a public TLS 1.2-only host):
 
 | Platform | Result | Notes |
 | --- | --- | --- |
@@ -117,15 +117,13 @@ Measured with the sample app on 2026-12-21 against Cloudflare's trace endpoint a
 - **Not for browsers / web.** React Native's `fetch` is not subject to CORS; browsers are, and a browser's TLS stack is separate from the app. This package targets React Native.
 - **Diagnostic fields.** `error` is the raw short error message from the failed probe (could include host/URL); avoid sending it to third parties without review.
 
-## Sample app and local classical-only server
+## Sample app
 
-See the sample app: <https://github.com/ehsanexe/pqc-connection-sample> (all three states rendered from the hook, with screenshots). To exercise a real classical-only fallback locally, the package includes:
+See the sample app: <https://github.com/ehsanexe/pqc-connection-sample> (all three states rendered from the hook, with screenshots). It calls public hosts only — no local server or custom CA:
 
-```sh
-node examples/classical-probe-server/start.mjs --port 8443
-```
-
-It runs `openssl s_server -groups X25519 -WWW`, so the server genuinely refuses `X25519MLKEM768` and serves `kex=X25519` at `/cdn-cgi/trace`. The generated dev CA is at `examples/classical-probe-server/certs/ca.pem`; trust it only in debug builds (Android debug network security config, or `xcrun simctl keychain booted add-root-cert certs/ca.pem` for the iOS simulator). Requires OpenSSL 1.1.1+ on your PATH (or set `OPENSSL_BIN`).
+- `https://www.cloudflare.com` — `compatible` on hybrid-capable platforms, real classical fallback on older ones.
+- `https://www.genius.com` — a public Cloudflare-proxied host that still serves TLS 1.2 only, so it genuinely yields `not-compatible` (`X25519`) even on hybrid-capable devices.
+- `https://github.com` — no trace endpoint, so `unknown` (`http-error`).
 
 ## Development
 
@@ -133,7 +131,7 @@ It runs `openssl s_server -groups X25519 -WWW`, so the server genuinely refuses 
 npm install
 npm run build
 npm test                 # 35 unit tests (classification, cache, hook, errors)
-npm run test:integration # 7 real-network/real-TLS tests; requires OpenSSL 1.1.1+
+npm run test:integration # 5 real-network tests against public hosts
 ```
 
-Integration tests make live requests to `https://www.cloudflare.com`, `https://github.com`, and a local `openssl s_server` on an ephemeral port.
+Integration tests make live requests to `https://www.cloudflare.com`, `https://www.genius.com`, `https://github.com`, and an unreachable `.invalid` host.

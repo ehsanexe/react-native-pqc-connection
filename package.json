@@ -18,8 +18,6 @@
   },
   "files": [
     "dist",
-    "examples",
-    "!examples/classical-probe-server/.www",
     "README.md"
   ],
   "sideEffects": false,
