@@ -19,8 +19,8 @@ export interface UsePqcConnectionResult {
   /** Full details: url, kex, tls, checkedAt, and the reason/error when unknown. */
   info: PqcConnectionInfo;
   isChecking: boolean;
-  /** Bypass the cache and probe again. */
-  refresh: () => void;
+  /** Run the probe again, bypassing the cache. */
+  recheck: () => void;
 }
 
 interface HookState {
@@ -107,10 +107,10 @@ export function usePqcConnection(
     };
   }, [key, tick, canProbe, initial]);
 
-  const refresh = useCallback(() => {
+  const recheck = useCallback(() => {
     forceNextRef.current = true;
     setTick(t => t + 1);
   }, []);
 
-  return { status: info.status, info, isChecking, refresh };
+  return { status: info.status, info, isChecking, recheck };
 }

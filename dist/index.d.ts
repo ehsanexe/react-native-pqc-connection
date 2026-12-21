@@ -75,8 +75,8 @@ interface UsePqcConnectionResult {
     /** Full details: url, kex, tls, checkedAt, and the reason/error when unknown. */
     info: PqcConnectionInfo;
     isChecking: boolean;
-    /** Bypass the cache and probe again. */
-    refresh: () => void;
+    /** Run the probe again, bypassing the cache. */
+    recheck: () => void;
 }
 /**
  * React hook returning the PQC connection type reported by a trace URL.

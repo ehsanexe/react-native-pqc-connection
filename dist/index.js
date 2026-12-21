@@ -266,11 +266,11 @@ function usePqcConnection(input = DEFAULT_PROBE_URL, options = {}) {
       active = false;
     };
   }, [key, tick, canProbe, initial]);
-  const refresh = (0, import_react.useCallback)(() => {
+  const recheck = (0, import_react.useCallback)(() => {
     forceNextRef.current = true;
     setTick((t) => t + 1);
   }, []);
-  return { status: info.status, info, isChecking, refresh };
+  return { status: info.status, info, isChecking, recheck };
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {

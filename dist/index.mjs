@@ -238,11 +238,11 @@ function usePqcConnection(input = DEFAULT_PROBE_URL, options = {}) {
       active = false;
     };
   }, [key, tick, canProbe, initial]);
-  const refresh = useCallback(() => {
+  const recheck = useCallback(() => {
     forceNextRef.current = true;
     setTick((t) => t + 1);
   }, []);
-  return { status: info.status, info, isChecking, refresh };
+  return { status: info.status, info, isChecking, recheck };
 }
 export {
   DEFAULT_PROBE_URL,

@@ -123,7 +123,7 @@ describe('usePqcConnection', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it('refresh bypasses the cache and updates the result', async () => {
+  it('recheck bypasses the cache and updates the result', async () => {
     const fetchImpl = jest.fn()
       .mockResolvedValueOnce(response(trace('X25519')))
       .mockResolvedValueOnce(response(trace('X25519MLKEM768'))) as unknown as jest.Mock & FetchLike;
@@ -131,7 +131,7 @@ describe('usePqcConnection', () => {
     expect(latest?.status).toBe('not-compatible');
 
     await act(async () => {
-      latest?.refresh();
+      latest?.recheck();
     });
     expect(latest?.status).toBe('compatible');
     expect(latest?.isChecking).toBe(false);
