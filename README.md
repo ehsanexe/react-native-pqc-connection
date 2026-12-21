@@ -119,7 +119,7 @@ Measured with the sample app on 2026-12-21 against Cloudflare's trace endpoint a
 
 ## Sample app and local classical-only server
 
-See the sample app (`pqc-connection-sample`, in this workspace / on GitHub) for all three states rendered from the hook. To exercise a real classical-only fallback locally, the package includes:
+See the sample app: <https://github.com/ehsanexe/pqc-connection-sample> (all three states rendered from the hook, with screenshots). To exercise a real classical-only fallback locally, the package includes:
 
 ```sh
 node examples/classical-probe-server/start.mjs --port 8443
