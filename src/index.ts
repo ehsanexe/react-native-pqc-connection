@@ -2,19 +2,15 @@ export {
   CLASSICAL_KEX_GROUPS,
   COMPATIBLE_KEX_GROUPS,
   DEFAULT_CACHE_TTL_MS,
-  DEFAULT_PROBE_PATH,
+  DEFAULT_PROBE_URL,
   DEFAULT_TIMEOUT_MS,
   DEFAULT_UNKNOWN_CACHE_TTL_MS,
   checkPqcConnection,
   classifyKex,
   clearPqcCache,
-  configurePqc,
   getCachedPqcConnection,
   initialPqcConnection,
   parseTrace,
-  resetPqcConfig,
-  resolveHost,
-  resolveProbeUrl,
 } from './core';
 
 export type {
@@ -23,11 +19,7 @@ export type {
   FetchResponseLike,
   PqcCheckOptions,
   PqcConnectionInfo,
-  PqcProbeConfig,
   PqcStatus,
-  ProbeInfo,
-  ProbeParser,
-  ProbeParserContext,
   UnknownReason,
 } from './core';
 

@@ -1,9 +1,8 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import {
+  DEFAULT_PROBE_URL,
   clearPqcCache,
-  configurePqc,
-  resetPqcConfig,
   usePqcConnection,
   type FetchLike,
   type PqcConnectionInfo,
@@ -24,7 +23,7 @@ afterAll(() => {
   jest.restoreAllMocks();
 });
 
-const trace = (kex: string) => `tls=TLSv1.3\nkex=${kex}\nhttp=http/2\n`;
+const trace = (kex: string, tls = 'TLSv1.3') => `tls=${tls}\nkex=${kex}\nhttp=http/2\n`;
 
 function response(body: string, status = 200) {
   return { ok: status >= 200 && status < 300, status, text: async () => body };
@@ -43,32 +42,36 @@ function deferredFetch() {
 
 let latest: UsePqcConnectionResult | undefined;
 
-function Harness({ host, options }: { host: string; options?: UsePqcConnectionOptions }) {
-  latest = usePqcConnection(host, options);
+function Harness({ url, options }: { url?: string | null; options?: UsePqcConnectionOptions }) {
+  latest = usePqcConnection(url, options);
   return null;
 }
 
-async function renderHook(host: string, options?: UsePqcConnectionOptions) {
+async function renderHook(url?: string | null, options?: UsePqcConnectionOptions) {
   let renderer: TestRenderer.ReactTestRenderer | undefined;
   await act(async () => {
-    renderer = TestRenderer.create(<Harness host={host} options={options} />);
+    renderer = TestRenderer.create(<Harness url={url} options={options} />);
   });
   return renderer!;
 }
 
 beforeEach(() => {
-  resetPqcConfig();
+  clearPqcCache();
   latest = undefined;
 });
 
 describe('usePqcConnection', () => {
-  it('starts unknown while checking, then reports the probe result', async () => {
+  it('probes Cloudflare by default and starts unknown while checking', async () => {
     const { fetchImpl, resolve } = deferredFetch();
-    await renderHook('https://www.cloudflare.com', { fetch: fetchImpl });
+    await renderHook(undefined, { fetch: fetchImpl });
 
     expect(latest?.status).toBe('unknown');
     expect(latest?.isChecking).toBe(true);
-    expect(latest?.info).toMatchObject({ host: 'www.cloudflare.com', reason: 'not-checked', checkedAt: null });
+    expect(latest?.info).toMatchObject({
+      url: DEFAULT_PROBE_URL,
+      reason: 'not-checked',
+      checkedAt: null,
+    });
 
     await act(async () => {
       resolve(trace('X25519MLKEM768'));
@@ -79,36 +82,42 @@ describe('usePqcConnection', () => {
     expect(latest?.isChecking).toBe(false);
     expect(latest?.info).toMatchObject({ kex: 'X25519MLKEM768', tls: 'TLSv1.3' });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith(DEFAULT_PROBE_URL, expect.objectContaining({ method: 'GET' }));
+  });
+
+  it('probes the complete custom URL it is given', async () => {
+    const fetchImpl = jest.fn(async () => response(trace('X25519', 'TLSv1.2'))) as unknown as FetchLike;
+    const url = 'https://www.genius.com/cdn-cgi/trace';
+    await renderHook(url, { fetch: fetchImpl });
+    expect(latest?.status).toBe('not-compatible');
+    expect(latest?.info.kex).toBe('X25519');
+    expect(latest?.info.tls).toBe('TLSv1.2');
+    expect(latest?.info.url).toBe(url);
+    expect(fetchImpl).toHaveBeenCalledWith(url, expect.objectContaining({ method: 'GET' }));
   });
 
   it('stays unknown (never compatible) when the probe fails or has no data', async () => {
     const failing = jest.fn(async () => {
       throw new TypeError('Network request failed');
     }) as unknown as FetchLike;
-    await renderHook('https://down.example', { fetch: failing });
+    await renderHook('https://down.example/cdn-cgi/trace', { fetch: failing });
     expect(latest?.status).toBe('unknown');
     expect(latest?.isChecking).toBe(false);
     expect(latest?.info.reason).toBe('network-error');
 
     const html = jest.fn(async () => response('<html>nope</html>')) as unknown as FetchLike;
-    await renderHook('https://example.com', { fetch: html });
+    await renderHook('https://example.com/cdn-cgi/trace', { fetch: html });
     expect(latest?.status).toBe('unknown');
     expect(latest?.info.reason).toBe('no-probe-data');
   });
 
-  it('reports not-compatible for a classical group', async () => {
-    const fetchImpl = jest.fn(async () => response(trace('X25519'))) as unknown as FetchLike;
-    await renderHook('https://classical.example', { fetch: fetchImpl });
-    expect(latest?.status).toBe('not-compatible');
-    expect(latest?.info.kex).toBe('X25519');
-  });
-
   it('uses a fresh cached result across components without re-probing', async () => {
     const fetchImpl = jest.fn(async () => response(trace('X25519MLKEM768'))) as unknown as FetchLike;
-    await renderHook('https://shared.example', { fetch: fetchImpl });
+    const url = 'https://shared.example/cdn-cgi/trace';
+    await renderHook(url, { fetch: fetchImpl });
     expect(latest?.status).toBe('compatible');
 
-    await renderHook('https://shared.example/sub/path', { fetch: fetchImpl });
+    await renderHook(url, { fetch: fetchImpl });
     expect(latest?.status).toBe('compatible');
     expect(latest?.isChecking).toBe(false);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
@@ -118,7 +127,7 @@ describe('usePqcConnection', () => {
     const fetchImpl = jest.fn()
       .mockResolvedValueOnce(response(trace('X25519')))
       .mockResolvedValueOnce(response(trace('X25519MLKEM768'))) as unknown as jest.Mock & FetchLike;
-    await renderHook('https://changing.example', { fetch: fetchImpl });
+    await renderHook('https://changing.example/cdn-cgi/trace', { fetch: fetchImpl });
     expect(latest?.status).toBe('not-compatible');
 
     await act(async () => {
@@ -129,22 +138,24 @@ describe('usePqcConnection', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
-  it('switching hosts shows unknown/not-checked for the new host and ignores stale results', async () => {
+  it('switching URLs shows unknown/not-checked for the new URL and ignores stale results', async () => {
     let resolveA: (body: string) => void = () => {};
     let resolveB: (body: string) => void = () => {};
     const fetchImpl = jest.fn((url: string) => new Promise<{ ok: boolean; status: number; text: () => Promise<string> }>(resolve => {
       if (url.includes('a.example')) resolveA = body => resolve(response(body));
       else resolveB = body => resolve(response(body));
     })) as unknown as jest.Mock & FetchLike;
+    const urlA = 'https://a.example/cdn-cgi/trace';
+    const urlB = 'https://b.example/cdn-cgi/trace';
 
-    const renderer = await renderHook('https://a.example', { fetch: fetchImpl });
+    const renderer = await renderHook(urlA, { fetch: fetchImpl });
     expect(latest?.status).toBe('unknown');
     expect(latest?.isChecking).toBe(true);
 
     await act(async () => {
-      renderer.update(<Harness host="https://b.example" options={{ fetch: fetchImpl }} />);
+      renderer.update(<Harness url={urlB} options={{ fetch: fetchImpl }} />);
     });
-    expect(latest?.info.host).toBe('b.example');
+    expect(latest?.info.url).toBe(urlB);
     expect(latest?.status).toBe('unknown');
     expect(latest?.isChecking).toBe(true);
 
@@ -153,67 +164,42 @@ describe('usePqcConnection', () => {
       await Promise.resolve();
     });
     // A's late result must not overwrite B.
-    expect(latest?.info.host).toBe('b.example');
+    expect(latest?.info.url).toBe(urlB);
     expect(latest?.status).toBe('unknown');
 
     await act(async () => {
       resolveB(trace('X25519'));
       await Promise.resolve();
     });
-    expect(latest?.info.host).toBe('b.example');
+    expect(latest?.info.url).toBe(urlB);
     expect(latest?.status).toBe('not-compatible');
   });
 
-  it('returns unknown and does not probe when disabled or given invalid input', async () => {
+  it('returns unknown and does not probe when disabled or given an invalid URL', async () => {
     const fetchImpl = jest.fn() as unknown as FetchLike;
-    await renderHook('https://www.cloudflare.com', { fetch: fetchImpl, enabled: false });
+    await renderHook(undefined, { fetch: fetchImpl, enabled: false });
     expect(latest?.status).toBe('unknown');
     expect(latest?.info.reason).toBe('not-checked');
+    expect(latest?.info.url).toBe(DEFAULT_PROBE_URL);
     expect(latest?.isChecking).toBe(false);
     expect(fetchImpl).not.toHaveBeenCalled();
 
-    await renderHook('http://insecure.example', { fetch: fetchImpl });
+    await renderHook('http://insecure.example/cdn-cgi/trace', { fetch: fetchImpl });
     expect(latest?.status).toBe('unknown');
     expect(latest?.info.reason).toBe('insecure-url');
     expect(fetchImpl).not.toHaveBeenCalled();
 
-    await renderHook('', { fetch: fetchImpl });
+    await renderHook('www.cloudflare.com/cdn-cgi/trace', { fetch: fetchImpl });
     expect(latest?.status).toBe('unknown');
-    expect(latest?.info.reason).toBe('invalid-input');
+    expect(latest?.info.reason).toBe('invalid-url');
     expect(fetchImpl).not.toHaveBeenCalled();
-  });
-
-  it('supports a custom probe parser', async () => {
-    const fetchImpl = jest.fn(async () => response(JSON.stringify({ negotiated: 'X25519MLKEM768' }))) as unknown as FetchLike;
-    await renderHook('https://api.example.com', {
-      fetch: fetchImpl,
-      probe: {
-        path: '/.well-known/pqc',
-        parse: body => ({ kex: (JSON.parse(body) as { negotiated: string }).negotiated }),
-      },
-    });
-    expect(latest?.status).toBe('compatible');
-    expect(latest?.info.source).toBe('https://api.example.com/.well-known/pqc');
-  });
-
-  it('picks up globally configured probe path, parser and fetch', async () => {
-    const fetchImpl = jest.fn(async () => response(JSON.stringify({ negotiated: 'X25519MLKEM768' }))) as unknown as FetchLike;
-    configurePqc({
-      fetch: fetchImpl,
-      probe: {
-        path: '/global-pqc',
-        parse: body => ({ kex: (JSON.parse(body) as { negotiated: string }).negotiated }),
-      },
-    });
-    await renderHook('https://global.example');
-    expect(latest?.status).toBe('compatible');
-    expect(latest?.info.source).toBe('https://global.example/global-pqc');
   });
 
   it('unmounting before the probe resolves does not update state', async () => {
     const { fetchImpl, resolve } = deferredFetch();
-    const renderer = await renderHook('https://slow.example', { fetch: fetchImpl });
-    const before = (latest?.info as PqcConnectionInfo).host;
+    const url = 'https://slow.example/cdn-cgi/trace';
+    const renderer = await renderHook(url, { fetch: fetchImpl });
+    const before = (latest?.info as PqcConnectionInfo).url;
     await act(async () => {
       renderer.unmount();
     });
@@ -221,7 +207,6 @@ describe('usePqcConnection', () => {
       resolve(trace('X25519MLKEM768'));
       await Promise.resolve();
     });
-    expect(before).toBe('slow.example');
-    clearPqcCache();
+    expect(before).toBe(url);
   });
 });

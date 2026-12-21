@@ -1,5 +1,5 @@
 // src/core.ts
-var DEFAULT_PROBE_PATH = "/cdn-cgi/trace";
+var DEFAULT_PROBE_URL = "https://www.cloudflare.com/cdn-cgi/trace";
 var DEFAULT_TIMEOUT_MS = 1e4;
 var DEFAULT_CACHE_TTL_MS = 5 * 6e4;
 var DEFAULT_UNKNOWN_CACHE_TTL_MS = 3e4;
@@ -17,26 +17,6 @@ var CLASSICAL_KEX_GROUPS = [
 ];
 var COMPATIBLE_SET = new Set(COMPATIBLE_KEX_GROUPS.map((g) => g.toUpperCase()));
 var CLASSICAL_SET = new Set(CLASSICAL_KEX_GROUPS.map((g) => g.toUpperCase()));
-var config = {};
-function configurePqc(options) {
-  config = {
-    ...config,
-    ...options,
-    probe: options.probe ? { ...config.probe, ...options.probe } : config.probe
-  };
-}
-function resetPqcConfig() {
-  config = {};
-  clearPqcCache();
-}
-function mergeOptions(options) {
-  if (!options) return config;
-  return {
-    ...config,
-    ...options,
-    probe: options.probe ? { ...config.probe, ...options.probe } : config.probe
-  };
-}
 function parseTrace(body) {
   const out = {};
   for (const rawLine of body.split(/\r?\n/)) {
@@ -56,113 +36,75 @@ function classifyInternal(kex) {
 function classifyKex(kex) {
   return classifyInternal(kex).status;
 }
-function resolveHost(input) {
-  const target = parseTarget(input);
-  return target.ok ? target.host : null;
-}
-function parseTarget(input) {
-  if (typeof input !== "string") return { ok: false, host: "", reason: "invalid-input" };
-  const raw = input.trim();
-  if (!raw) return { ok: false, host: "", reason: "invalid-input" };
-  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
-  let url;
+function parseUrl(input) {
+  const raw = input == null ? DEFAULT_PROBE_URL : input.trim() || DEFAULT_PROBE_URL;
+  let parsed;
   try {
-    url = new URL(candidate);
+    parsed = new URL(raw);
   } catch {
-    return { ok: false, host: "", reason: "invalid-input" };
+    return { ok: false, url: raw, reason: "invalid-url" };
   }
-  if (!url.host) return { ok: false, host: "", reason: "invalid-input" };
-  const host = url.host.toLowerCase();
-  if (url.protocol !== "https:") return { ok: false, host, reason: "insecure-url" };
-  return { ok: true, host };
+  if (parsed.protocol !== "https:") {
+    return { ok: false, url: parsed.toString(), reason: "insecure-url" };
+  }
+  return { ok: true, url: parsed.toString() };
 }
-function resolveProbeUrl(host, probe) {
-  const cfg = probe ? { ...config.probe, ...probe } : config.probe ?? {};
-  if (cfg.url) return typeof cfg.url === "function" ? cfg.url(host) : cfg.url;
-  const path = cfg.path ?? DEFAULT_PROBE_PATH;
-  const suffix = path.startsWith("/") ? path : `/${path}`;
-  return `https://${host}${suffix}`;
-}
-function unknownInfo(host, reason, extra = {}) {
-  const info = {
-    host,
+function unknownInfo(url, reason, extra = {}) {
+  return Object.freeze({
+    url,
     status: "unknown",
     kex: null,
     tls: null,
     checkedAt: (/* @__PURE__ */ new Date()).toISOString(),
-    source: null,
     reason,
     ...extra
-  };
-  return Object.freeze(info);
+  });
 }
 function initialPqcConnection(input) {
-  const target = parseTarget(input);
-  if (!target.ok) {
-    return Object.freeze({
-      host: target.host,
-      status: "unknown",
-      kex: null,
-      tls: null,
-      checkedAt: null,
-      source: null,
-      reason: target.reason
-    });
-  }
+  const target = parseUrl(input);
   return Object.freeze({
-    host: target.host,
+    url: target.url,
     status: "unknown",
     kex: null,
     tls: null,
     checkedAt: null,
-    source: null,
-    reason: "not-checked"
+    reason: target.ok ? "not-checked" : target.reason
   });
 }
 var cache = /* @__PURE__ */ new Map();
 var inflight = /* @__PURE__ */ new Map();
-function cacheKeyFor(host, source) {
-  return `${host}|${source}`;
-}
-function getCachedPqcConnection(input, options) {
-  const target = parseTarget(input);
+function getCachedPqcConnection(input) {
+  const target = parseUrl(input);
   if (!target.ok) return void 0;
-  const opts = mergeOptions(options);
-  const source = resolveProbeUrl(target.host, opts.probe);
-  const entry = cache.get(cacheKeyFor(target.host, source));
+  const entry = cache.get(target.url);
   if (!entry) return void 0;
   if (entry.expiresAt <= Date.now()) {
-    cache.delete(cacheKeyFor(target.host, source));
+    cache.delete(target.url);
     return void 0;
   }
   return entry.info;
 }
-function clearPqcCache(hostOrUrl) {
-  if (hostOrUrl === void 0) {
+function clearPqcCache(input) {
+  if (input === void 0) {
     cache.clear();
     return;
   }
-  const target = parseTarget(hostOrUrl);
-  const host = target.ok ? target.host : hostOrUrl.trim().toLowerCase();
-  const prefix = `${host}|`;
-  for (const key of [...cache.keys()]) {
-    if (key.startsWith(prefix)) cache.delete(key);
-  }
+  cache.delete(parseUrl(input).url);
 }
-function storeInCache(key, info, opts) {
+function storeInCache(url, info, opts) {
   if (opts.noCache) return;
   const ttl = info.status === "unknown" ? opts.unknownCacheTtlMs ?? DEFAULT_UNKNOWN_CACHE_TTL_MS : opts.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
   if (!(ttl > 0)) return;
-  cache.set(key, { info, expiresAt: Date.now() + ttl });
+  cache.set(url, { info, expiresAt: Date.now() + ttl });
 }
 function errorMessage(error) {
   if (error instanceof Error) return error.message;
   return String(error);
 }
-async function runProbe(host, source, opts) {
+async function runProbe(url, opts) {
   const fetchImpl = opts.fetch ?? (typeof fetch === "function" ? fetch : void 0);
   if (!fetchImpl) {
-    return unknownInfo(host, "network-error", { source, error: "No fetch implementation available" });
+    return unknownInfo(url, "network-error", { error: "No fetch implementation available" });
   }
   const controller = typeof AbortController !== "undefined" ? new AbortController() : void 0;
   let timedOut = false;
@@ -177,10 +119,9 @@ async function runProbe(host, source, opts) {
   try {
     const headers = {
       "Cache-Control": "no-cache",
-      ...opts.headers ?? {},
-      ...opts.probe?.headers ?? {}
+      ...opts.headers ?? {}
     };
-    const response = await fetchImpl(source, {
+    const response = await fetchImpl(url, {
       method: "GET",
       headers,
       signal: controller?.signal
@@ -188,207 +129,144 @@ async function runProbe(host, source, opts) {
     const status = typeof response.status === "number" ? response.status : response.ok === false ? 0 : 200;
     const ok = typeof response.ok === "boolean" ? response.ok : status >= 200 && status < 300;
     if (!ok) {
-      return unknownInfo(host, "http-error", { source, httpStatus: status });
+      return unknownInfo(url, "http-error", { httpStatus: status });
     }
     const body = await response.text();
-    const parser = opts.probe?.parse ?? parseTrace;
-    let parsed;
-    try {
-      parsed = parser(body, { host, url: source, status });
-    } catch {
-      parsed = null;
-    }
-    const kex = parsed?.kex != null && String(parsed.kex).trim() ? String(parsed.kex).trim() : null;
-    const tls = parsed?.tls != null && String(parsed.tls).trim() ? String(parsed.tls).trim() : null;
+    const parsed = parseTrace(body);
+    const kex = parsed.kex && parsed.kex.trim() ? parsed.kex.trim() : null;
+    const tls = parsed.tls && parsed.tls.trim() ? parsed.tls.trim() : null;
     if (!kex) {
-      return unknownInfo(host, "no-probe-data", { source, httpStatus: status, tls });
+      return unknownInfo(url, "no-probe-data", { httpStatus: status, tls });
     }
     const classified = classifyInternal(kex);
     if (classified.status === "unknown") {
-      return unknownInfo(host, classified.reason ?? "unrecognized-group", {
-        source,
+      return unknownInfo(url, classified.reason ?? "unrecognized-group", {
         httpStatus: status,
         kex,
         tls
       });
     }
     return Object.freeze({
-      host,
+      url,
       status: classified.status,
       kex,
       tls,
       checkedAt: (/* @__PURE__ */ new Date()).toISOString(),
-      source,
       httpStatus: status
     });
   } catch (error) {
     const name = error instanceof Error ? error.name : "";
     const message = errorMessage(error);
     const isTimeout = timedOut || name === "AbortError" || name === "TimeoutError";
-    return unknownInfo(host, isTimeout ? "timeout" : "network-error", {
-      source,
-      error: message
-    });
+    return unknownInfo(url, isTimeout ? "timeout" : "network-error", { error: message });
   } finally {
     if (timer !== void 0) clearTimeout(timer);
   }
 }
-async function checkPqcConnection(input, options) {
-  const opts = mergeOptions(options);
-  const target = parseTarget(input);
-  if (!target.ok) {
-    const info = {
-      host: target.host,
-      status: "unknown",
-      kex: null,
-      tls: null,
-      checkedAt: (/* @__PURE__ */ new Date()).toISOString(),
-      source: null,
-      reason: target.reason
-    };
-    return Object.freeze(info);
-  }
-  const host = target.host;
-  let source;
-  try {
-    source = resolveProbeUrl(host, opts.probe);
-  } catch (error) {
-    return unknownInfo(host, "invalid-input", { error: errorMessage(error) });
-  }
-  let parsedSource;
-  try {
-    parsedSource = new URL(source);
-  } catch {
-    return unknownInfo(host, "invalid-input", { error: `Invalid probe URL: ${source}` });
-  }
-  if (parsedSource.protocol !== "https:") {
-    return unknownInfo(host, "insecure-url", { source: null, error: `Probe URL must use https://: ${source}` });
-  }
-  const key = cacheKeyFor(host, source);
-  if (!opts.force && !opts.noCache) {
-    const entry = cache.get(key);
+async function checkPqcConnection(input, options = {}) {
+  const target = parseUrl(input);
+  if (!target.ok) return initialPqcConnection(target.url);
+  const url = target.url;
+  if (!options.force && !options.noCache) {
+    const entry = cache.get(url);
     if (entry) {
       if (entry.expiresAt > Date.now()) return entry.info;
-      cache.delete(key);
+      cache.delete(url);
     }
   }
-  if (!opts.force) {
-    const pending = inflight.get(key);
+  if (!options.force) {
+    const pending = inflight.get(url);
     if (pending) return pending;
   }
-  const promise = runProbe(host, source, opts).catch((error) => unknownInfo(host, "network-error", { source, error: errorMessage(error) })).then((info) => {
-    storeInCache(key, info, opts);
+  const promise = runProbe(url, options).catch((error) => unknownInfo(url, "network-error", { error: errorMessage(error) })).then((info) => {
+    storeInCache(url, info, options);
     return info;
   });
-  inflight.set(key, promise);
+  inflight.set(url, promise);
   try {
     return await promise;
   } finally {
-    if (inflight.get(key) === promise) inflight.delete(key);
+    if (inflight.get(url) === promise) inflight.delete(url);
   }
 }
 
 // src/react.ts
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-function usePqcConnection(input, options = {}) {
-  const raw = input ?? "";
+function usePqcConnection(input = DEFAULT_PROBE_URL, options = {}) {
+  const raw = (input ?? DEFAULT_PROBE_URL).trim() || DEFAULT_PROBE_URL;
   const enabled = options.enabled !== false;
   const optionsRef = useRef(options);
   optionsRef.current = options;
-  const probeUrl = options.probe?.url;
-  const probePath = options.probe?.path;
-  const probeHeaders = options.probe?.headers;
-  const probeConfig = useMemo(() => {
-    const probe = {};
-    if (probeUrl !== void 0) probe.url = probeUrl;
-    if (probePath !== void 0) probe.path = probePath;
-    if (probeHeaders !== void 0) probe.headers = probeHeaders;
-    return probe;
-  }, [probeUrl, probePath, probeHeaders]);
   const initial = useMemo(() => initialPqcConnection(raw), [raw]);
-  const source = initial.host && initial.reason !== "insecure-url" ? safeProbeUrl(initial.host, probeConfig) : null;
-  const targetKey = `${enabled ? "1" : "0"}|${raw}|${initial.host}|${source ?? ""}`;
+  const canProbe = enabled && initial.reason !== "invalid-url" && initial.reason !== "insecure-url";
+  const key = `${canProbe ? "1" : "0"}|${initial.url}`;
   const [state, setState] = useState(() => ({
-    key: targetKey,
+    key,
     info: initial,
-    isChecking: enabled && source !== null
+    isChecking: canProbe
   }));
   const [tick, setTick] = useState(0);
   const forceNextRef = useRef(false);
-  const current = state.key === targetKey ? state : null;
   let info;
   let isChecking;
-  if (current) {
-    info = current.info;
-    isChecking = current.isChecking;
-  } else if (!enabled || source === null) {
+  if (state.key === key) {
+    info = state.info;
+    isChecking = state.isChecking;
+  } else if (!canProbe) {
     info = initial;
     isChecking = false;
   } else {
-    const cached = getCachedPqcConnection(raw, { probe: probeConfig, headers: options.headers });
+    const cached = getCachedPqcConnection(initial.url);
     info = cached ?? initial;
     isChecking = !cached;
   }
   useEffect(() => {
-    if (!enabled || source === null) {
-      setState({ key: targetKey, info: initialPqcConnection(raw), isChecking: false });
+    if (!canProbe) {
+      setState({ key, info: initial, isChecking: false });
       return;
     }
     const force = forceNextRef.current;
     forceNextRef.current = false;
     const opts = optionsRef.current;
-    const merged = { ...opts, probe: { ...opts.probe, ...probeConfig } };
     if (!force) {
-      const cached = getCachedPqcConnection(raw, merged);
+      const cached = getCachedPqcConnection(initial.url);
       if (cached) {
-        setState({ key: targetKey, info: cached, isChecking: false });
+        setState({ key, info: cached, isChecking: false });
         return;
       }
     }
     let active = true;
     setState((prev) => ({
-      key: targetKey,
-      info: prev.key === targetKey ? prev.info : initialPqcConnection(raw),
+      key,
+      info: prev.key === key ? prev.info : initial,
       isChecking: true
     }));
-    checkPqcConnection(raw, { ...merged, force }).then((result) => {
-      if (active) setState({ key: targetKey, info: result, isChecking: false });
+    checkPqcConnection(initial.url, { ...opts, force }).then((result) => {
+      if (active) setState({ key, info: result, isChecking: false });
     });
     return () => {
       active = false;
     };
-  }, [targetKey, tick, enabled, source, raw]);
+  }, [key, tick, canProbe, initial]);
   const refresh = useCallback(() => {
     forceNextRef.current = true;
     setTick((t) => t + 1);
   }, []);
   return { status: info.status, info, isChecking, refresh };
 }
-function safeProbeUrl(host, probe) {
-  try {
-    const url = resolveProbeUrl(host, probe);
-    return new URL(url).protocol === "https:" ? url : null;
-  } catch {
-    return null;
-  }
-}
 export {
   CLASSICAL_KEX_GROUPS,
   COMPATIBLE_KEX_GROUPS,
   DEFAULT_CACHE_TTL_MS,
-  DEFAULT_PROBE_PATH,
+  DEFAULT_PROBE_URL,
   DEFAULT_TIMEOUT_MS,
   DEFAULT_UNKNOWN_CACHE_TTL_MS,
   checkPqcConnection,
   classifyKex,
   clearPqcCache,
-  configurePqc,
   getCachedPqcConnection,
   initialPqcConnection,
   parseTrace,
-  resetPqcConfig,
-  resolveHost,
-  resolveProbeUrl,
   usePqcConnection
 };
 //# sourceMappingURL=index.mjs.map

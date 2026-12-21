@@ -1,18 +1,22 @@
 /**
- * Probe-based detection of the key-exchange group a host negotiates with the
+ * Probe-based detection of the key-exchange group a URL reports for the
  * platform's default fetch/TLS stack.
  *
+ * Pass a complete HTTPS URL, or omit it to probe Cloudflare's trace endpoint.
+ * The URL must return Cloudflare-trace-style `key=value` lines, including
+ * `kex=<negotiated group>` (and optionally `tls=<version>`).
+ *
  * Status rules (never guess "compatible"):
- *   - "compatible"     only when the probe reports X25519MLKEM768
- *   - "not-compatible" only when the probe reports a known classical group
- *   - "unknown"        everything else (timeouts, errors, missing/unrecognized data, bad input)
+ *   - "compatible"     only when the response reports X25519MLKEM768
+ *   - "not-compatible" only when the response reports a known classical group
+ *   - "unknown"        everything else (timeouts, errors, missing/unrecognized data, bad URL)
  */
 
 export type PqcStatus = 'compatible' | 'not-compatible' | 'unknown';
 
 export type UnknownReason =
   | 'not-checked'
-  | 'invalid-input'
+  | 'invalid-url'
   | 'insecure-url'
   | 'timeout'
   | 'network-error'
@@ -21,8 +25,8 @@ export type UnknownReason =
   | 'unrecognized-group';
 
 export interface PqcConnectionInfo {
-  /** Normalized host (hostname, plus port when non-default). */
-  readonly host: string;
+  /** The complete HTTPS URL that was probed (or will be when not checked). */
+  readonly url: string;
   readonly status: PqcStatus;
   /** Negotiated key-exchange group reported by the probe, if any. */
   readonly kex: string | null;
@@ -30,44 +34,12 @@ export interface PqcConnectionInfo {
   readonly tls: string | null;
   /** ISO timestamp of the probe attempt; null when no check has run yet. */
   readonly checkedAt: string | null;
-  /** Probe URL that produced this result; null when nothing was probed. */
-  readonly source: string | null;
   /** Present when status is "unknown". */
   readonly reason?: UnknownReason;
   /** HTTP status of the probe response, when one was received. */
   readonly httpStatus?: number;
   /** Short diagnostic message for failed probes. */
   readonly error?: string;
-}
-
-export interface ProbeInfo {
-  kex?: string | null;
-  tls?: string | null;
-  http?: string | null;
-  colo?: string | null;
-}
-
-export interface ProbeParserContext {
-  host: string;
-  url: string;
-  status: number;
-}
-
-export type ProbeParser = (body: string, context: ProbeParserContext) => ProbeInfo | null | undefined;
-
-export interface PqcProbeConfig {
-  /**
-   * Custom probe URL. A string is used as-is; a function receives the
-   * normalized host and returns the URL to probe. When omitted, the probe
-   * URL is `https://<host><path>`.
-   */
-  url?: string | ((host: string) => string);
-  /** Same-origin probe path. Default: "/cdn-cgi/trace". */
-  path?: string;
-  /** Parser for the probe response body. Default: Cloudflare trace (`key=value` lines). */
-  parse?: ProbeParser;
-  /** Extra headers to send with the probe request. */
-  headers?: Record<string, string>;
 }
 
 export interface FetchResponseLike {
@@ -85,7 +57,6 @@ export interface FetchInitLike {
 export type FetchLike = (input: string, init?: FetchInitLike) => Promise<FetchResponseLike>;
 
 export interface PqcCheckOptions {
-  probe?: PqcProbeConfig;
   /** Probe timeout in milliseconds. Default: 10000. */
   timeoutMs?: number;
   /** Cache lifetime for compatible/not-compatible results. Default: 300000 (5 min). */
@@ -102,7 +73,7 @@ export interface PqcCheckOptions {
   noCache?: boolean;
 }
 
-export const DEFAULT_PROBE_PATH = '/cdn-cgi/trace';
+export const DEFAULT_PROBE_URL = 'https://www.cloudflare.com/cdn-cgi/trace';
 export const DEFAULT_TIMEOUT_MS = 10_000;
 export const DEFAULT_CACHE_TTL_MS = 5 * 60_000;
 export const DEFAULT_UNKNOWN_CACHE_TTL_MS = 30_000;
@@ -125,32 +96,6 @@ export const CLASSICAL_KEX_GROUPS: readonly string[] = [
 
 const COMPATIBLE_SET = new Set(COMPATIBLE_KEX_GROUPS.map(g => g.toUpperCase()));
 const CLASSICAL_SET = new Set(CLASSICAL_KEX_GROUPS.map(g => g.toUpperCase()));
-
-let config: PqcCheckOptions = {};
-
-/** Set process-wide defaults for all checks and hooks. Merges with previous config. */
-export function configurePqc(options: PqcCheckOptions): void {
-  config = {
-    ...config,
-    ...options,
-    probe: options.probe ? { ...config.probe, ...options.probe } : config.probe,
-  };
-}
-
-/** Restore default configuration and drop cache. */
-export function resetPqcConfig(): void {
-  config = {};
-  clearPqcCache();
-}
-
-function mergeOptions(options?: PqcCheckOptions): PqcCheckOptions {
-  if (!options) return config;
-  return {
-    ...config,
-    ...options,
-    probe: options.probe ? { ...config.probe, ...options.probe } : config.probe,
-  };
-}
 
 /** Parse Cloudflare's `/cdn-cgi/trace` `key=value` lines. */
 export function parseTrace(body: string): Record<string, string> {
@@ -177,84 +122,50 @@ export function classifyKex(kex?: string | null): PqcStatus {
 }
 
 type Target =
-  | { ok: true; host: string }
-  | { ok: false; host: string; reason: 'invalid-input' | 'insecure-url' };
+  | { ok: true; url: string }
+  | { ok: false; url: string; reason: 'invalid-url' | 'insecure-url' };
 
-/**
- * Normalize a host or URL to `hostname[:port]`.
- * Returns null for invalid input. Non-https URLs are rejected by the checker.
- */
-export function resolveHost(input: string): string | null {
-  const target = parseTarget(input);
-  return target.ok ? target.host : null;
-}
-
-function parseTarget(input: unknown): Target {
-  if (typeof input !== 'string') return { ok: false, host: '', reason: 'invalid-input' };
-  const raw = input.trim();
-  if (!raw) return { ok: false, host: '', reason: 'invalid-input' };
-  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
-  let url: URL;
+/** Empty input means the default Cloudflare URL; other input must be a complete HTTPS URL. */
+function parseUrl(input?: string | null): Target {
+  const raw = input == null ? DEFAULT_PROBE_URL : input.trim() || DEFAULT_PROBE_URL;
+  let parsed: URL;
   try {
-    url = new URL(candidate);
+    parsed = new URL(raw);
   } catch {
-    return { ok: false, host: '', reason: 'invalid-input' };
+    return { ok: false, url: raw, reason: 'invalid-url' };
   }
-  if (!url.host) return { ok: false, host: '', reason: 'invalid-input' };
-  const host = url.host.toLowerCase();
-  if (url.protocol !== 'https:') return { ok: false, host, reason: 'insecure-url' };
-  return { ok: true, host };
-}
-
-/** Resolve the probe URL for a host, merging the given probe config over the global default. */
-export function resolveProbeUrl(host: string, probe?: PqcProbeConfig): string {
-  const cfg: PqcProbeConfig = probe ? { ...config.probe, ...probe } : (config.probe ?? {});
-  if (cfg.url) return typeof cfg.url === 'function' ? cfg.url(host) : cfg.url;
-  const path = cfg.path ?? DEFAULT_PROBE_PATH;
-  const suffix = path.startsWith('/') ? path : `/${path}`;
-  return `https://${host}${suffix}`;
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, url: parsed.toString(), reason: 'insecure-url' };
+  }
+  return { ok: true, url: parsed.toString() };
 }
 
 function unknownInfo(
-  host: string,
+  url: string,
   reason: UnknownReason,
   extra: Partial<PqcConnectionInfo> = {},
 ): PqcConnectionInfo {
-  const info: PqcConnectionInfo = {
-    host,
-    status: 'unknown',
+  return Object.freeze({
+    url,
+    status: 'unknown' as const,
     kex: null,
     tls: null,
     checkedAt: new Date().toISOString(),
-    source: null,
     reason,
     ...extra,
-  };
-  return Object.freeze(info);
+  });
 }
 
-/** The state before any check has run (or when a host was never probed). */
-export function initialPqcConnection(input: string): PqcConnectionInfo {
-  const target = parseTarget(input);
-  if (!target.ok) {
-    return Object.freeze({
-      host: target.host,
-      status: 'unknown' as const,
-      kex: null,
-      tls: null,
-      checkedAt: null,
-      source: null,
-      reason: target.reason,
-    });
-  }
+/** The state before any check has run. */
+export function initialPqcConnection(input?: string | null): PqcConnectionInfo {
+  const target = parseUrl(input);
   return Object.freeze({
-    host: target.host,
+    url: target.url,
     status: 'unknown' as const,
     kex: null,
     tls: null,
     checkedAt: null,
-    source: null,
-    reason: 'not-checked' as const,
+    reason: target.ok ? ('not-checked' as const) : target.reason,
   });
 }
 
@@ -266,46 +177,35 @@ interface CacheEntry {
 const cache = new Map<string, CacheEntry>();
 const inflight = new Map<string, Promise<PqcConnectionInfo>>();
 
-function cacheKeyFor(host: string, source: string): string {
-  return `${host}|${source}`;
-}
-
-/** Return a fresh cached result for the host, or undefined when missing/expired. */
-export function getCachedPqcConnection(input: string, options?: PqcCheckOptions): PqcConnectionInfo | undefined {
-  const target = parseTarget(input);
+/** Return a fresh cached result for the URL, or undefined when missing/expired. */
+export function getCachedPqcConnection(input?: string | null): PqcConnectionInfo | undefined {
+  const target = parseUrl(input);
   if (!target.ok) return undefined;
-  const opts = mergeOptions(options);
-  const source = resolveProbeUrl(target.host, opts.probe);
-  const entry = cache.get(cacheKeyFor(target.host, source));
+  const entry = cache.get(target.url);
   if (!entry) return undefined;
   if (entry.expiresAt <= Date.now()) {
-    cache.delete(cacheKeyFor(target.host, source));
+    cache.delete(target.url);
     return undefined;
   }
   return entry.info;
 }
 
-/** Clear cached results, optionally only for one host (or URL). */
-export function clearPqcCache(hostOrUrl?: string): void {
-  if (hostOrUrl === undefined) {
+/** Clear all cached results, or just the given URL's. */
+export function clearPqcCache(input?: string): void {
+  if (input === undefined) {
     cache.clear();
     return;
   }
-  const target = parseTarget(hostOrUrl);
-  const host = target.ok ? target.host : hostOrUrl.trim().toLowerCase();
-  const prefix = `${host}|`;
-  for (const key of [...cache.keys()]) {
-    if (key.startsWith(prefix)) cache.delete(key);
-  }
+  cache.delete(parseUrl(input).url);
 }
 
-function storeInCache(key: string, info: PqcConnectionInfo, opts: PqcCheckOptions): void {
+function storeInCache(url: string, info: PqcConnectionInfo, opts: PqcCheckOptions): void {
   if (opts.noCache) return;
   const ttl = info.status === 'unknown'
     ? (opts.unknownCacheTtlMs ?? DEFAULT_UNKNOWN_CACHE_TTL_MS)
     : (opts.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS);
   if (!(ttl > 0)) return;
-  cache.set(key, { info, expiresAt: Date.now() + ttl });
+  cache.set(url, { info, expiresAt: Date.now() + ttl });
 }
 
 function errorMessage(error: unknown): string {
@@ -313,14 +213,10 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
-async function runProbe(
-  host: string,
-  source: string,
-  opts: PqcCheckOptions,
-): Promise<PqcConnectionInfo> {
+async function runProbe(url: string, opts: PqcCheckOptions): Promise<PqcConnectionInfo> {
   const fetchImpl: FetchLike | undefined = opts.fetch ?? (typeof fetch === 'function' ? (fetch as unknown as FetchLike) : undefined);
   if (!fetchImpl) {
-    return unknownInfo(host, 'network-error', { source, error: 'No fetch implementation available' });
+    return unknownInfo(url, 'network-error', { error: 'No fetch implementation available' });
   }
 
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
@@ -338,9 +234,8 @@ async function runProbe(
     const headers: Record<string, string> = {
       'Cache-Control': 'no-cache',
       ...(opts.headers ?? {}),
-      ...(opts.probe?.headers ?? {}),
     };
-    const response = await fetchImpl(source, {
+    const response = await fetchImpl(url, {
       method: 'GET',
       headers,
       signal: controller?.signal,
@@ -350,122 +245,82 @@ async function runProbe(
       : (response.ok === false ? 0 : 200);
     const ok = typeof response.ok === 'boolean' ? response.ok : status >= 200 && status < 300;
     if (!ok) {
-      return unknownInfo(host, 'http-error', { source, httpStatus: status });
+      return unknownInfo(url, 'http-error', { httpStatus: status });
     }
 
     const body = await response.text();
-    const parser = opts.probe?.parse ?? parseTrace;
-    let parsed: ProbeInfo | null | undefined;
-    try {
-      parsed = parser(body, { host, url: source, status });
-    } catch {
-      parsed = null;
-    }
-    const kex = parsed?.kex != null && String(parsed.kex).trim() ? String(parsed.kex).trim() : null;
-    const tls = parsed?.tls != null && String(parsed.tls).trim() ? String(parsed.tls).trim() : null;
+    const parsed = parseTrace(body);
+    const kex = parsed.kex && parsed.kex.trim() ? parsed.kex.trim() : null;
+    const tls = parsed.tls && parsed.tls.trim() ? parsed.tls.trim() : null;
 
     if (!kex) {
-      return unknownInfo(host, 'no-probe-data', { source, httpStatus: status, tls });
+      return unknownInfo(url, 'no-probe-data', { httpStatus: status, tls });
     }
     const classified = classifyInternal(kex);
     if (classified.status === 'unknown') {
-      return unknownInfo(host, classified.reason ?? 'unrecognized-group', {
-        source,
+      return unknownInfo(url, classified.reason ?? 'unrecognized-group', {
         httpStatus: status,
         kex,
         tls,
       });
     }
     return Object.freeze({
-      host,
+      url,
       status: classified.status,
       kex,
       tls,
       checkedAt: new Date().toISOString(),
-      source,
       httpStatus: status,
     });
   } catch (error) {
     const name = error instanceof Error ? error.name : '';
     const message = errorMessage(error);
     const isTimeout = timedOut || name === 'AbortError' || name === 'TimeoutError';
-    return unknownInfo(host, isTimeout ? 'timeout' : 'network-error', {
-      source,
-      error: message,
-    });
+    return unknownInfo(url, isTimeout ? 'timeout' : 'network-error', { error: message });
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
 }
 
 /**
- * Probe a host and return its PQC connection type.
+ * Probe a complete HTTPS URL and return its PQC connection type.
+ * Omit the URL to probe Cloudflare's trace endpoint.
  * Never rejects: failures resolve to status "unknown" with a reason.
- * Results are cached per host + probe URL.
+ * Results are cached per URL.
  */
 export async function checkPqcConnection(
-  input: string,
-  options?: PqcCheckOptions,
+  input?: string | null,
+  options: PqcCheckOptions = {},
 ): Promise<PqcConnectionInfo> {
-  const opts = mergeOptions(options);
-  const target = parseTarget(input);
-  if (!target.ok) {
-    const info: PqcConnectionInfo = {
-      host: target.host,
-      status: 'unknown',
-      kex: null,
-      tls: null,
-      checkedAt: new Date().toISOString(),
-      source: null,
-      reason: target.reason,
-    };
-    return Object.freeze(info);
-  }
+  const target = parseUrl(input);
+  if (!target.ok) return initialPqcConnection(target.url);
 
-  const host = target.host;
-  let source: string;
-  try {
-    source = resolveProbeUrl(host, opts.probe);
-  } catch (error) {
-    return unknownInfo(host, 'invalid-input', { error: errorMessage(error) });
-  }
+  const url = target.url;
 
-  let parsedSource: URL;
-  try {
-    parsedSource = new URL(source);
-  } catch {
-    return unknownInfo(host, 'invalid-input', { error: `Invalid probe URL: ${source}` });
-  }
-  if (parsedSource.protocol !== 'https:') {
-    return unknownInfo(host, 'insecure-url', { source: null, error: `Probe URL must use https://: ${source}` });
-  }
-
-  const key = cacheKeyFor(host, source);
-
-  if (!opts.force && !opts.noCache) {
-    const entry = cache.get(key);
+  if (!options.force && !options.noCache) {
+    const entry = cache.get(url);
     if (entry) {
       if (entry.expiresAt > Date.now()) return entry.info;
-      cache.delete(key);
+      cache.delete(url);
     }
   }
 
-  if (!opts.force) {
-    const pending = inflight.get(key);
+  if (!options.force) {
+    const pending = inflight.get(url);
     if (pending) return pending;
   }
 
-  const promise = runProbe(host, source, opts)
-    .catch(error => unknownInfo(host, 'network-error', { source, error: errorMessage(error) }))
+  const promise = runProbe(url, options)
+    .catch(error => unknownInfo(url, 'network-error', { error: errorMessage(error) }))
     .then(info => {
-      storeInCache(key, info, opts);
+      storeInCache(url, info, options);
       return info;
     });
 
-  inflight.set(key, promise);
+  inflight.set(url, promise);
   try {
     return await promise;
   } finally {
-    if (inflight.get(key) === promise) inflight.delete(key);
+    if (inflight.get(url) === promise) inflight.delete(url);
   }
 }
