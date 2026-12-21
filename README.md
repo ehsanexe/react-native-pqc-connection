@@ -54,8 +54,6 @@ Options: `timeoutMs` (10000), `cacheTtlMs` (300000), `unknownCacheTtlMs` (30000)
 
 ```sh
 npm install github:ehsanexe/react-native-pqc-connection
-# or from a checkout / tarball:
-npm install ../react-native-pqc-connection/react-native-pqc-connection-0.1.0.tgz
 ```
 
 No autolinking, no native code, no pod/gradle changes. `react >= 18` is a peer dependency.
@@ -75,10 +73,6 @@ override fun onCreate() {
 }
 ```
 
-- The list is in preference order: hybrid first, then classical fallbacks (`X25519`, P-256, P-384) so older servers still connect.
-- It is a JVM process-wide property; there is no per-URL configuration. It only enables/orders groups the installed Conscrypt provider actually implements. It does not affect WebViews or TLS stacks that do not use Conscrypt/OkHttp.
-- If a group name is unsupported by the installed provider, update Conscrypt via a Play system update; otherwise the platform falls back to classical (the library will report `not-compatible`).
-
 ### iOS
 
 No setup code. Network.framework negotiates `X25519MLKEM768` when the OS supports it.
@@ -94,20 +88,6 @@ Measured with the sample app on 2026-12-21 against public hosts (Cloudflare's tr
 | iOS 27.0 simulator | `compatible` (`X25519MLKEM768`) | Hybrid enabled. |
 | Android 17 (API 37) emulator, Conscrypt `370399999`, property set | `compatible` (`X25519MLKEM768`) | Hybrid negotiated after setting `jdk.tls.namedGroups` before `loadReactNative(this)`. |
 
-- **iOS minimum: 26+** for hybrid; older iOS falls back to classical.
-- **Android: depends on the Conscrypt APEX version and the `jdk.tls.namedGroups` property, not only the OS version.** Upstream Conscrypt added `X25519MLKEM768` in 2.6.0 (opt-in via `jdk.tls.namedGroups`) and enables it by default in 2.7.0. Whether a device/app has it depends on the Conscrypt module delivered by Play system updates; the Android 17 emulator measured above negotiates hybrid with the property set, while older Conscrypt builds without the group fall back to classical. Verify on the actual device. The library reports what is actually negotiated, so no code changes are needed when the device gets a newer provider.
-
-## Known limits
-
-- **The URL must report `kex`.** The library only reports a group the endpoint echoes. A URL without trace data (no `kex=` line) returns `unknown`. `unknown` is expected for arbitrary hosts.
-- **Per-URL probe, not traffic inspection.** The result describes the TLS connection the platform's default `fetch` stack makes to that URL at check time. It does not inspect the app's existing connection pool, other HTTP clients, or the actual request you send later. CDN edges, VPN/proxy changes, connection reuse, or config changes can differ.
-- **Certificate pinning.** The probe uses the platform's default trust store and default `fetch`. Apps that pin certificates/SPKI (OkHttp `CertificatePinner`, NSURLSession auth challenges, `react-native-ssl-pinning`, etc.) do not apply pinning to the probe, and the probe does not tell you what a pinned client negotiates. A pinned/custom client may connect to a different edge or fail while the probe succeeds.
-- **WebViews.** `react-native-webview`, `WKWebView` and Android `WebView` use their own TLS stack, proxy and DNS settings. A result from this library does not describe WebView traffic.
-- **SDK traffic.** Third-party SDKs (analytics, crash reporting, ads, push, custom native networking) open their own connections, may pin certificates, or may bundle a different TLS provider. Results from the app's `fetch` stack do not cover them (including `jdk.tls.namedGroups`, which only affects the default JVM/Conscrypt TLS stack).
-- **Platform support varies by OS/provider.** See Minimum OS. `X25519MLKEM768` reported by the endpoint is required; other hybrid groups are reported as `unknown` (not `compatible`).
-- **Not for browsers / web.** React Native's `fetch` is not subject to CORS; browsers are, and a browser's TLS stack is separate from the app. This package targets React Native.
-- **Diagnostic fields.** `error` is the raw short error message from the failed probe (could include the URL); avoid sending it to third parties without review.
-
 ## Sample app
 
 See the sample app: <https://github.com/ehsanexe/pqc-connection-sample> (all three states rendered from the hook, with screenshots). It calls public URLs only — no local server or custom CA:
@@ -115,14 +95,3 @@ See the sample app: <https://github.com/ehsanexe/pqc-connection-sample> (all thr
 - No URL (default) → `https://www.cloudflare.com/cdn-cgi/trace` — `compatible` on hybrid-capable platforms, real classical fallback on older ones.
 - `https://www.genius.com/cdn-cgi/trace` — a public Cloudflare-proxied host that still serves TLS 1.2 only, so it genuinely yields `not-compatible` (`X25519`) even on hybrid-capable devices.
 - `https://github.com/cdn-cgi/trace` — no trace data, so `unknown` (`http-error`).
-
-## Development
-
-```sh
-npm install
-npm run build
-npm test                 # 32 unit tests (classification, cache, hook, errors)
-npm run test:integration # 5 real-network tests against public URLs
-```
-
-Integration tests make live requests to Cloudflare's default trace URL, `https://www.genius.com`, `https://github.com`, and an unreachable `.invalid` host. No local server or OpenSSL is needed.
