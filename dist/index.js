@@ -20,18 +20,9 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 // src/index.ts
 var index_exports = {};
 __export(index_exports, {
-  CLASSICAL_KEX_GROUPS: () => CLASSICAL_KEX_GROUPS,
-  COMPATIBLE_KEX_GROUPS: () => COMPATIBLE_KEX_GROUPS,
-  DEFAULT_CACHE_TTL_MS: () => DEFAULT_CACHE_TTL_MS,
   DEFAULT_PROBE_URL: () => DEFAULT_PROBE_URL,
-  DEFAULT_TIMEOUT_MS: () => DEFAULT_TIMEOUT_MS,
-  DEFAULT_UNKNOWN_CACHE_TTL_MS: () => DEFAULT_UNKNOWN_CACHE_TTL_MS,
   checkPqcConnection: () => checkPqcConnection,
-  classifyKex: () => classifyKex,
   clearPqcCache: () => clearPqcCache,
-  getCachedPqcConnection: () => getCachedPqcConnection,
-  initialPqcConnection: () => initialPqcConnection,
-  parseTrace: () => parseTrace,
   usePqcConnection: () => usePqcConnection
 });
 module.exports = __toCommonJS(index_exports);
@@ -70,9 +61,6 @@ function classifyInternal(kex) {
   if (COMPATIBLE_SET.has(group)) return { status: "compatible" };
   if (CLASSICAL_SET.has(group)) return { status: "not-compatible" };
   return { status: "unknown", reason: "unrecognized-group" };
-}
-function classifyKex(kex) {
-  return classifyInternal(kex).status;
 }
 function parseUrl(input) {
   const raw = input == null ? DEFAULT_PROBE_URL : input.trim() || DEFAULT_PROBE_URL;
@@ -294,18 +282,9 @@ function usePqcConnection(input = DEFAULT_PROBE_URL, options = {}) {
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
-  CLASSICAL_KEX_GROUPS,
-  COMPATIBLE_KEX_GROUPS,
-  DEFAULT_CACHE_TTL_MS,
   DEFAULT_PROBE_URL,
-  DEFAULT_TIMEOUT_MS,
-  DEFAULT_UNKNOWN_CACHE_TTL_MS,
   checkPqcConnection,
-  classifyKex,
   clearPqcCache,
-  getCachedPqcConnection,
-  initialPqcConnection,
-  parseTrace,
   usePqcConnection
 });
 //# sourceMappingURL=index.js.map

@@ -58,21 +58,6 @@ interface PqcCheckOptions {
     noCache?: boolean;
 }
 declare const DEFAULT_PROBE_URL = "https://www.cloudflare.com/cdn-cgi/trace";
-declare const DEFAULT_TIMEOUT_MS = 10000;
-declare const DEFAULT_CACHE_TTL_MS: number;
-declare const DEFAULT_UNKNOWN_CACHE_TTL_MS = 30000;
-/** Hybrid groups that count as "compatible". Deliberately strict. */
-declare const COMPATIBLE_KEX_GROUPS: readonly string[];
-/** Classical groups that count as "not-compatible" when reported by the probe. */
-declare const CLASSICAL_KEX_GROUPS: readonly string[];
-/** Parse Cloudflare's `/cdn-cgi/trace` `key=value` lines. */
-declare function parseTrace(body: string): Record<string, string>;
-/** Classify a reported key-exchange group. Unknown groups are never treated as compatible. */
-declare function classifyKex(kex?: string | null): PqcStatus;
-/** The state before any check has run. */
-declare function initialPqcConnection(input?: string | null): PqcConnectionInfo;
-/** Return a fresh cached result for the URL, or undefined when missing/expired. */
-declare function getCachedPqcConnection(input?: string | null): PqcConnectionInfo | undefined;
 /** Clear all cached results, or just the given URL's. */
 declare function clearPqcCache(input?: string): void;
 /**
@@ -105,4 +90,4 @@ interface UsePqcConnectionResult {
  */
 declare function usePqcConnection(input?: string | null, options?: UsePqcConnectionOptions): UsePqcConnectionResult;
 
-export { CLASSICAL_KEX_GROUPS, COMPATIBLE_KEX_GROUPS, DEFAULT_CACHE_TTL_MS, DEFAULT_PROBE_URL, DEFAULT_TIMEOUT_MS, DEFAULT_UNKNOWN_CACHE_TTL_MS, type FetchInitLike, type FetchLike, type FetchResponseLike, type PqcCheckOptions, type PqcConnectionInfo, type PqcStatus, type UnknownReason, type UsePqcConnectionOptions, type UsePqcConnectionResult, checkPqcConnection, classifyKex, clearPqcCache, getCachedPqcConnection, initialPqcConnection, parseTrace, usePqcConnection };
+export { DEFAULT_PROBE_URL, type FetchInitLike, type FetchLike, type FetchResponseLike, type PqcCheckOptions, type PqcConnectionInfo, type PqcStatus, type UnknownReason, type UsePqcConnectionOptions, type UsePqcConnectionResult, checkPqcConnection, clearPqcCache, usePqcConnection };

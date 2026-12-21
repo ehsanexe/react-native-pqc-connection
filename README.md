@@ -45,9 +45,7 @@ Results are cached per URL (5 min for determined results, 30 s for `unknown` by 
 ```ts
 usePqcConnection(url?, options?) // hook -> { status, info, isChecking, refresh }
 checkPqcConnection(url?, options?) // async probe; never rejects
-getCachedPqcConnection(url?)
-clearPqcCache(url?)
-classifyKex(kex), parseTrace(body)
+clearPqcCache(url?) // clear cached results (all, or one URL)
 DEFAULT_PROBE_URL
 ```
 

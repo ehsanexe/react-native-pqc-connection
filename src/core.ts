@@ -74,15 +74,15 @@ export interface PqcCheckOptions {
 }
 
 export const DEFAULT_PROBE_URL = 'https://www.cloudflare.com/cdn-cgi/trace';
-export const DEFAULT_TIMEOUT_MS = 10_000;
-export const DEFAULT_CACHE_TTL_MS = 5 * 60_000;
-export const DEFAULT_UNKNOWN_CACHE_TTL_MS = 30_000;
+const DEFAULT_TIMEOUT_MS = 10_000;
+const DEFAULT_CACHE_TTL_MS = 5 * 60_000;
+const DEFAULT_UNKNOWN_CACHE_TTL_MS = 30_000;
 
 /** Hybrid groups that count as "compatible". Deliberately strict. */
-export const COMPATIBLE_KEX_GROUPS: readonly string[] = ['X25519MLKEM768'];
+const COMPATIBLE_KEX_GROUPS: readonly string[] = ['X25519MLKEM768'];
 
 /** Classical groups that count as "not-compatible" when reported by the probe. */
-export const CLASSICAL_KEX_GROUPS: readonly string[] = [
+const CLASSICAL_KEX_GROUPS: readonly string[] = [
   'X25519',
   'X448',
   'P-256',

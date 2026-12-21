@@ -33,9 +33,6 @@ function classifyInternal(kex) {
   if (CLASSICAL_SET.has(group)) return { status: "not-compatible" };
   return { status: "unknown", reason: "unrecognized-group" };
 }
-function classifyKex(kex) {
-  return classifyInternal(kex).status;
-}
 function parseUrl(input) {
   const raw = input == null ? DEFAULT_PROBE_URL : input.trim() || DEFAULT_PROBE_URL;
   let parsed;
@@ -255,18 +252,9 @@ function usePqcConnection(input = DEFAULT_PROBE_URL, options = {}) {
   return { status: info.status, info, isChecking, refresh };
 }
 export {
-  CLASSICAL_KEX_GROUPS,
-  COMPATIBLE_KEX_GROUPS,
-  DEFAULT_CACHE_TTL_MS,
   DEFAULT_PROBE_URL,
-  DEFAULT_TIMEOUT_MS,
-  DEFAULT_UNKNOWN_CACHE_TTL_MS,
   checkPqcConnection,
-  classifyKex,
   clearPqcCache,
-  getCachedPqcConnection,
-  initialPqcConnection,
-  parseTrace,
   usePqcConnection
 };
 //# sourceMappingURL=index.mjs.map
