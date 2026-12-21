@@ -95,10 +95,10 @@ Measured with the sample app on 2026-12-21 against public hosts (Cloudflare's tr
 | iOS 18.0 simulator | `not-compatible` (`X25519`) | Platform does not offer ML-KEM → real classical fallback. |
 | iOS 26.5 simulator | `compatible` (`X25519MLKEM768`) | Hybrid enabled. |
 | iOS 27.0 simulator | `compatible` (`X25519MLKEM768`) | Hybrid enabled. |
-| Android 16 (API 36) emulator, Conscrypt `360527520`, property set | `not-compatible` (`X25519`) | This Conscrypt build has no ML-KEM named group, even with `jdk.tls.namedGroups`. |
+| Android 17 (API 37) emulator, Conscrypt `370399999`, property set | `compatible` (`X25519MLKEM768`) | Hybrid negotiated after setting `jdk.tls.namedGroups` before `loadReactNative(this)`. |
 
 - **iOS minimum: 26+** for hybrid; older iOS falls back to classical.
-- **Android: depends on the Conscrypt APEX version, not only the OS version.** Upstream Conscrypt added `X25519MLKEM768` in 2.6.0 (opt-in via `jdk.tls.namedGroups`) and enables it by default in 2.7.0. Whether a device/app has it depends on the Conscrypt module delivered by Play system updates. Verify on the actual device; treat older Conscrypt builds as classical-only. The library reports what is actually negotiated, so no code changes are needed when the device gets a newer provider.
+- **Android: depends on the Conscrypt APEX version and the `jdk.tls.namedGroups` property, not only the OS version.** Upstream Conscrypt added `X25519MLKEM768` in 2.6.0 (opt-in via `jdk.tls.namedGroups`) and enables it by default in 2.7.0. Whether a device/app has it depends on the Conscrypt module delivered by Play system updates; the Android 17 emulator measured above negotiates hybrid with the property set, while older Conscrypt builds without the group fall back to classical. Verify on the actual device. The library reports what is actually negotiated, so no code changes are needed when the device gets a newer provider.
 
 ## Known limits
 
