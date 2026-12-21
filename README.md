@@ -38,14 +38,13 @@ kex=X25519MLKEM768
 
 Cloudflare's `/cdn-cgi/trace` works on any Cloudflare-proxied host. For another backend, point at any HTTPS endpoint that returns the same `kex=` line (for example `https://api.example.com/.well-known/pqc`).
 
-Results are cached per URL (5 min for determined results, 30 s for `unknown` by default), deduped across components and in-flight requests, and can be bypassed with `refresh()` or `force: true`. Use `clearPqcCache()` to reset. Failures never reject; they resolve to `unknown` with a reason.
+Results are cached per URL (5 min for determined results, 30 s for `unknown` by default), deduped across components and in-flight requests, and can be bypassed with `refresh()` or `force: true`. Failures never reject; they resolve to `unknown` with a reason.
 
 ### API
 
 ```ts
 usePqcConnection(url?, options?) // hook -> { status, info, isChecking, refresh }
 checkPqcConnection(url?, options?) // async probe; never rejects
-clearPqcCache(url?) // clear cached results (all, or one URL)
 DEFAULT_PROBE_URL
 ```
 

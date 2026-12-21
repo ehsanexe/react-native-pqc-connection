@@ -2,13 +2,13 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import {
   DEFAULT_PROBE_URL,
-  clearPqcCache,
   usePqcConnection,
   type FetchLike,
   type PqcConnectionInfo,
   type UsePqcConnectionOptions,
   type UsePqcConnectionResult,
 } from '../../src';
+import { clearPqcCache } from '../../src/core';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

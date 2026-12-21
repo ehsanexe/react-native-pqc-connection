@@ -81,13 +81,6 @@ function getCachedPqcConnection(input) {
   }
   return entry.info;
 }
-function clearPqcCache(input) {
-  if (input === void 0) {
-    cache.clear();
-    return;
-  }
-  cache.delete(parseUrl(input).url);
-}
 function storeInCache(url, info, opts) {
   if (opts.noCache) return;
   const ttl = info.status === "unknown" ? opts.unknownCacheTtlMs ?? DEFAULT_UNKNOWN_CACHE_TTL_MS : opts.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
@@ -254,7 +247,6 @@ function usePqcConnection(input = DEFAULT_PROBE_URL, options = {}) {
 export {
   DEFAULT_PROBE_URL,
   checkPqcConnection,
-  clearPqcCache,
   usePqcConnection
 };
 //# sourceMappingURL=index.mjs.map

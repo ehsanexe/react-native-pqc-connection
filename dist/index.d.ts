@@ -58,8 +58,6 @@ interface PqcCheckOptions {
     noCache?: boolean;
 }
 declare const DEFAULT_PROBE_URL = "https://www.cloudflare.com/cdn-cgi/trace";
-/** Clear all cached results, or just the given URL's. */
-declare function clearPqcCache(input?: string): void;
 /**
  * Probe a complete HTTPS URL and return its PQC connection type.
  * Omit the URL to probe Cloudflare's trace endpoint.
@@ -90,4 +88,4 @@ interface UsePqcConnectionResult {
  */
 declare function usePqcConnection(input?: string | null, options?: UsePqcConnectionOptions): UsePqcConnectionResult;
 
-export { DEFAULT_PROBE_URL, type FetchInitLike, type FetchLike, type FetchResponseLike, type PqcCheckOptions, type PqcConnectionInfo, type PqcStatus, type UnknownReason, type UsePqcConnectionOptions, type UsePqcConnectionResult, checkPqcConnection, clearPqcCache, usePqcConnection };
+export { DEFAULT_PROBE_URL, type FetchInitLike, type FetchLike, type FetchResponseLike, type PqcCheckOptions, type PqcConnectionInfo, type PqcStatus, type UnknownReason, type UsePqcConnectionOptions, type UsePqcConnectionResult, checkPqcConnection, usePqcConnection };

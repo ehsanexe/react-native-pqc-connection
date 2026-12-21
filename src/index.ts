@@ -1,4 +1,4 @@
-export { checkPqcConnection, clearPqcCache, DEFAULT_PROBE_URL } from './core';
+export { checkPqcConnection, DEFAULT_PROBE_URL } from './core';
 
 export type {
   FetchInitLike,

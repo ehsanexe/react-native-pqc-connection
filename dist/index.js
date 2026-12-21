@@ -22,7 +22,6 @@ var index_exports = {};
 __export(index_exports, {
   DEFAULT_PROBE_URL: () => DEFAULT_PROBE_URL,
   checkPqcConnection: () => checkPqcConnection,
-  clearPqcCache: () => clearPqcCache,
   usePqcConnection: () => usePqcConnection
 });
 module.exports = __toCommonJS(index_exports);
@@ -109,13 +108,6 @@ function getCachedPqcConnection(input) {
     return void 0;
   }
   return entry.info;
-}
-function clearPqcCache(input) {
-  if (input === void 0) {
-    cache.clear();
-    return;
-  }
-  cache.delete(parseUrl(input).url);
 }
 function storeInCache(url, info, opts) {
   if (opts.noCache) return;
@@ -284,7 +276,6 @@ function usePqcConnection(input = DEFAULT_PROBE_URL, options = {}) {
 0 && (module.exports = {
   DEFAULT_PROBE_URL,
   checkPqcConnection,
-  clearPqcCache,
   usePqcConnection
 });
 //# sourceMappingURL=index.js.map
